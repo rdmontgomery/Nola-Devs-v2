@@ -1,5 +1,11 @@
 import { EventLocation } from './event-location';
 
+export interface EventRsvpSettings {
+	enabled: boolean;
+	pizza: boolean;
+	capacity?: number;
+}
+
 export interface Event {
 	groupName: string;
 	meetupName: string;
@@ -18,4 +24,6 @@ export interface Event {
 	eventSlug?: string;
 	groupSlug?: string;
 	createdAt: Date;
+	rsvp?: EventRsvpSettings;
+	organizerTokenHash?: string;
 }

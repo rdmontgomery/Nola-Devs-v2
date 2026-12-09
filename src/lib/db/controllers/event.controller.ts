@@ -2,8 +2,11 @@ import EventModel from '$lib/db/models/events.model';
 import type { Event } from '$lib/types/event.d.ts';
 import { error } from '@sveltejs/kit';
 
-export const eventController = {
+// what a page may see of an event. the organizer token hash is useless without
+// the secret behind it, but it has no business in page data either
+const PUBLIC_FIELDS = '-_id -__v -organizerTokenHash';
 
+export const eventController = {
 	/**
 	 * @async
 	 * @returns {Promise<Event[]>} (fulfilled promise) An array of all events.
@@ -13,7 +16,7 @@ export const eventController = {
 		try {
 			const events: Event[] = await EventModel.find({})
 				.sort({ start: 'asc' })
-				.select(['-_id', '-__v'])
+				.select(PUBLIC_FIELDS)
 				.lean()
 				.limit(10);
 			return events;
@@ -31,7 +34,7 @@ export const eventController = {
 	 * @example eventController.getEventsByGroup('Super-Duper-Computer-Party')
 	 */
 	getEventsByGroup: async (slug: string): Promise<Event[]> => {
-		const events: Event[] = await EventModel.find({ groupSlug: slug }).select('-_id -__v').lean();
+		const events: Event[] = await EventModel.find({ groupSlug: slug }).select(PUBLIC_FIELDS).lean();
 
 		if (!events) {
 			throw error(404, 'Group Not Found');
@@ -51,7 +54,7 @@ export const eventController = {
 	getEventsByEventSlug: async (eventSlug: string): Promise<Event> => {
 		try {
 			const event: Event | null = await EventModel.findOne({ eventSlug })
-				.select('-_id -__v')
+				.select(PUBLIC_FIELDS)
 				.lean();
 
 			if (!event) {

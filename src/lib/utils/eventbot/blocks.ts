@@ -35,8 +35,10 @@ type CancelEventBlocksOptions = {
 /**
  * The announcement posted to the channel picked under Post In. Built from the
  * saved event so what Slack shows is what the site shows.
+ *
+ * `rsvpUrl` is the event's own page, for events that take rsvps on noladevs.org.
  */
-export const buildAnnouncementBlocks = (event: Event) => {
+export const buildAnnouncementBlocks = (event: Event, rsvpUrl?: string) => {
 	const startDay = new Date(event.start).toLocaleDateString('en-US', {
 		timeZone: EVENT_TIME_ZONE,
 		weekday: 'long',
@@ -74,7 +76,7 @@ export const buildAnnouncementBlocks = (event: Event) => {
 			: '',
 		event.locationNotes ? `_Note: ${event.locationNotes}_` : '',
 		event.eventLink ? `🔗 Event: ${event.eventLink}` : '',
-		event.rsvpLink ? `🎟️ RSVP: ${event.rsvpLink}` : ''
+		rsvpUrl ? `🎟️ RSVP: ${rsvpUrl}` : event.rsvpLink ? `🎟️ RSVP: ${event.rsvpLink}` : ''
 	]
 		.filter(Boolean)
 		.join('\n');
@@ -292,7 +294,64 @@ const linkBlocks = () => [
 		element: {
 			type: 'url_text_input',
 			action_id: 'rsvp_input',
-			placeholder: { type: 'plain_text', text: 'eventbrite.com, etc...' }
+			placeholder: { type: 'plain_text', text: 'meetup.com, etc...' }
+		},
+		hint: {
+			type: 'plain_text',
+			text: 'Only if people register somewhere else. To take registrations here, use the options below.'
+		},
+		optional: true
+	}
+];
+
+export const RSVP_OPTION_NATIVE = 'native_rsvp';
+export const RSVP_OPTION_PIZZA = 'pizza';
+
+/**
+ * Registration on noladevs.org itself: anyone with the event link can sign up
+ * with just an email, no slack needed. The organizer gets a private link to
+ * the list.
+ */
+const rsvpBlocks = () => [
+	{
+		type: 'input',
+		block_id: 'rsvp_options_block',
+		label: { type: 'plain_text', text: 'Registration' },
+		element: {
+			type: 'checkboxes',
+			action_id: 'rsvp_options_input',
+			options: [
+				{
+					text: { type: 'plain_text', text: 'Take RSVPs on noladevs.org' },
+					description: {
+						type: 'plain_text',
+						text: "Attendees register with an email. You'll get a private link to see who's coming."
+					},
+					value: RSVP_OPTION_NATIVE
+				},
+				{
+					text: { type: 'plain_text', text: 'Pizza' },
+					description: {
+						type: 'plain_text',
+						text: 'Ask attendees how many slices they want, and keep count.'
+					},
+					value: RSVP_OPTION_PIZZA
+				}
+			]
+		},
+		optional: true
+	},
+	{
+		type: 'input',
+		block_id: 'capacity_block',
+		label: { type: 'plain_text', text: 'Capacity' },
+		hint: { type: 'plain_text', text: 'Registration closes once this many people sign up.' },
+		element: {
+			type: 'number_input',
+			action_id: 'capacity_input',
+			is_decimal_allowed: false,
+			min_value: '1',
+			placeholder: { type: 'plain_text', text: 'No limit' }
 		},
 		optional: true
 	}
@@ -457,6 +516,7 @@ export const buildCreateEventModalBlocks = (options: CreateEventBlocksOptions) =
 	...scheduleBlocks(),
 	...locationBlocks(options.locations, options.showOtherLocationFields),
 	...linkBlocks(),
+	...rsvpBlocks(),
 	...announcementBlocks(options)
 ];
 
