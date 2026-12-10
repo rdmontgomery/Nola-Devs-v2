@@ -104,6 +104,15 @@ const toSnapshot = (event: any): Record<string, string> => {
 		Description: plain.description,
 		'Event Link': plain.eventLink,
 		'RSVP Link': plain.rsvpLink,
+		RSVPs: plain.rsvp?.enabled
+			? [
+					'on noladevs.org',
+					plain.rsvp.pizza ? 'with pizza' : null,
+					plain.rsvp.capacity ? `capped at ${plain.rsvp.capacity}` : null
+				]
+					.filter(Boolean)
+					.join(', ')
+			: undefined,
 		Announcement: plain.announcement,
 		'Posted In': plain.announcementChannel ? `<#${plain.announcementChannel}>` : undefined,
 		Slug: plain.eventSlug

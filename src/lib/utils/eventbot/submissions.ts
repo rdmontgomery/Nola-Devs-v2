@@ -34,9 +34,22 @@ import {
 	postErrorReport,
 	postEventAuditLog
 } from '$lib/utils/eventbot/audit';
-import { buildAnnouncementBlocks } from '$lib/utils/eventbot/blocks';
+import {
+	RSVP_OPTION_NATIVE,
+	RSVP_OPTION_PIZZA,
+	buildAnnouncementBlocks
+} from '$lib/utils/eventbot/blocks';
+import {
+	eventUrl,
+	notifyCancelled,
+	organizerUrl,
+	rsvpDeps,
+	siteUrl,
+	toRsvpEvent
+} from '$lib/server/rsvp';
+import { hashToken, newToken } from '$lib/server/tokens';
 import { cancelEventView, resultModal, type EventbotMetadata } from '$lib/utils/eventbot/modals';
-import type { Event } from '$lib/types/event.d.ts';
+import type { Event, EventRsvpSettings } from '$lib/types/event.d.ts';
 import type { EventLocation } from '$lib/types/event-location.d.ts';
 import slugify from 'slugify';
 
@@ -103,7 +116,10 @@ const announceEvent = async (
 		const posted = await slackClient.chat.postMessage({
 			channel: postChannelId,
 			text: `New event: ${event.meetupName}`, // fallback for notifications
-			blocks: buildAnnouncementBlocks(event)
+			blocks: buildAnnouncementBlocks(
+				event,
+				event.rsvp?.enabled && event.eventSlug ? eventUrl(siteUrl(), event.eventSlug) : undefined
+			)
 		});
 
 		if (posted.ts) {
@@ -307,6 +323,8 @@ type CreateEventForm = {
 	announcement?: string;
 	postChannelId: string | null;
 	repostChannelIds: string[];
+	/** what was ticked under Registration, before checking it makes sense */
+	rsvpOptions: { native: boolean; pizza: boolean; capacity: number | null };
 };
 
 /**
@@ -397,8 +415,72 @@ const readCreateEventForm = async (state: any): Promise<CreateEventForm | null> 
 		rsvpLink: getInputValue(state, 'rsvp_block', 'rsvp_input') ?? undefined,
 		announcement: getInputValue(state, 'announcement_block', 'announcement_input') ?? undefined,
 		postChannelId,
-		repostChannelIds
+		repostChannelIds,
+		rsvpOptions: readRsvpOptions(state)
 	};
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const readRsvpOptions = (state: any): CreateEventForm['rsvpOptions'] => {
+	const ticked = getSelectedValues(state, 'rsvp_options_block', 'rsvp_options_input');
+	const capacity = Number(getInputValue(state, 'capacity_block', 'capacity_input'));
+
+	return {
+		native: ticked.includes(RSVP_OPTION_NATIVE),
+		pizza: ticked.includes(RSVP_OPTION_PIZZA),
+		capacity: Number.isInteger(capacity) && capacity > 0 ? capacity : null
+	};
+};
+
+const rsvpSettings = (form: CreateEventForm): EventRsvpSettings | undefined => {
+	const { native, pizza, capacity } = form.rsvpOptions;
+	if (!native) return undefined;
+	return { enabled: true, pizza, ...(capacity ? { capacity } : {}) };
+};
+
+/**
+ * Registration options that contradict each other, as slack field errors.
+ * Null when they're fine.
+ */
+const rsvpOptionErrors = (form: CreateEventForm): Record<string, string> | null => {
+	const { native, pizza, capacity } = form.rsvpOptions;
+
+	if (!native && (pizza || capacity)) {
+		return {
+			rsvp_options_block: 'Pizza counts and capacity need RSVPs on noladevs.org ticked too.'
+		};
+	}
+	if (native && form.rsvpLink) {
+		return {
+			rsvp_block: 'Pick one: an outside RSVP link, or RSVPs on noladevs.org.'
+		};
+	}
+	return null;
+};
+
+/**
+ * Sends the organizer link to whoever created the event, as a DM so it outlives
+ * the modal. Returns whether it arrived, so the modal can say what to do if not.
+ */
+const sendOrganizerLink = async (
+	slackClient: WebClient,
+	userId: string,
+	eventName: string,
+	link: string
+) => {
+	try {
+		await slackClient.chat.postMessage({
+			channel: userId,
+			text: [
+				`:closed_lock_with_key: Organizer link for *${eventName}*: ${link}`,
+				'It shows who registered, emails included. Share it with co-organizers only. Nobody can get it back if it is lost.'
+			].join('\n')
+		});
+		return true;
+	} catch (err) {
+		console.error('Could not DM the organizer link:', err);
+		return false;
+	}
 };
 
 /**
@@ -530,6 +612,15 @@ const finishCreateEvent = async (
 		createdAt: new Date()
 	};
 
+	// only the hash is stored. the link itself goes to the creator and nowhere else,
+	// never the audit channel, which the whole community can read
+	const rsvp = rsvpSettings(form);
+	const organizerToken = rsvp ? newToken() : null;
+	if (rsvp && organizerToken) {
+		newEvent.rsvp = rsvp;
+		newEvent.organizerTokenHash = hashToken(organizerToken);
+	}
+
 	let createdEvent;
 	let saveError: unknown;
 	try {
@@ -574,7 +665,27 @@ const finishCreateEvent = async (
 		after: createdEvent
 	});
 
-	await updateSubmissionModal(context, ...createEventResult(form, announcement, audited));
+	const [resultTitle, resultMessage] = createEventResult(form, announcement, audited);
+
+	if (!organizerToken) {
+		await updateSubmissionModal(context, resultTitle, resultMessage);
+		return;
+	}
+
+	const link = organizerUrl(siteUrl(), organizerToken);
+	const dmed = await sendOrganizerLink(slackClient, userId, form.title, link);
+
+	await updateSubmissionModal(
+		context,
+		resultTitle,
+		[
+			resultMessage,
+			`:closed_lock_with_key: *Organizer link* (who's coming${form.rsvpOptions.pizza ? ', how much pizza' : ''}): ${link}`,
+			dmed
+				? 'I also sent it to you in a DM.'
+				: ':warning: I could not DM it to you, so copy it now. This is the only time it is shown.'
+		].join('\n\n')
+	);
 };
 
 export const handleCreateEventSubmission = async (context: SubmissionContext) => {
@@ -622,6 +733,11 @@ export const handleCreateEventSubmission = async (context: SubmissionContext) =>
 			response_action: 'errors',
 			errors: { endtime_block: 'The end time has to be after the start time.' }
 		});
+	}
+
+	const rsvpErrors = rsvpOptionErrors(form);
+	if (rsvpErrors) {
+		return json({ response_action: 'errors', errors: rsvpErrors });
 	}
 
 	waitUntil(
@@ -753,6 +869,31 @@ const finishCancelEvent = async (
 		: { deleted: 0, failed: 0 };
 
 	const lines = [`*${cancelledEvent.meetupName}* has been removed from noladevs.org.`];
+
+	// anyone who registered here hears about it, rather than turning up to nothing
+	const notice = await notifyCancelled(rsvpDeps(), await toRsvpEvent(cancelledEvent), reason).catch(
+		(err) => {
+			console.error('Could not notify registrants:', err);
+			return null;
+		}
+	);
+
+	if (notice?.notified) {
+		lines.push(
+			`Emailed ${notice.notified} ${notice.notified === 1 ? 'person' : 'people'} who registered.`
+		);
+	}
+	if (!notice) {
+		lines.push(
+			':warning: Could not email the people who registered. Their registrations expire with the event; ask an admin to look them up in the database.'
+		);
+	} else if (notice.failed.length) {
+		// this modal is the last place the list exists: the event, and with it the
+		// organizer page, is already gone
+		lines.push(
+			`:warning: Could not email ${notice.failed.length} ${notice.failed.length === 1 ? 'person' : 'people'} who registered. Let them know yourself:\n${notice.failed.join(', ')}`
+		);
+	}
 
 	if (cleanup.deleted) {
 		lines.push(`Deleted ${cleanup.deleted} slack ${cleanup.deleted === 1 ? 'post' : 'posts'}.`);

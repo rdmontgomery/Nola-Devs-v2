@@ -83,6 +83,26 @@ const eventSchema = new Schema<Event>({
 	createdAt: {
 		type: Date,
 		required: true
+	},
+	// native registration on noladevs.org, in place of an external rsvpLink.
+	// absent on every event created before it existed, which reads as disabled
+	rsvp: {
+		type: {
+			_id: false,
+			enabled: { type: Boolean, required: true },
+			// ask attendees how many slices they want
+			pizza: { type: Boolean, required: true },
+			capacity: { type: Number, required: false, min: 1 }
+		},
+		required: false,
+		default: undefined
+	},
+	// sha-256 of the secret in the organizer dashboard link. the link itself is
+	// only ever shown to whoever created the event
+	organizerTokenHash: {
+		type: String,
+		required: false,
+		index: { unique: true, sparse: true }
 	}
 });
 

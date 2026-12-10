@@ -2,10 +2,13 @@
 	import EventBanner from '$lib/components/banners/event-banner.svelte';
 	import Icon from '$lib/components/icon/index.svelte';
 	import OrganizerList from '$lib/components/organizer-list.svelte';
+	import RsvpCard from '$lib/components/rsvp-card.svelte';
+	import { page } from '$app/state';
 
 	import { Sanitizer } from '$lib/utils/sanitize';
-	import type { PageData } from './$types';
+	import type { ActionData, PageData } from './$types';
 	export let data: PageData;
+	export let form: ActionData;
 
 	if (!data?.event) throw new Error('Event not found');
 
@@ -60,6 +63,16 @@
 		? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
 		: '';
 </script>
+
+<svelte:head>
+	<!-- app.html owns <title> and the plain description; link previews read these -->
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="NOLA Devs" />
+	<meta property="og:title" content="{data.preview.title}" />
+	<meta property="og:description" content="{data.preview.description}" />
+	<meta property="og:url" content="{page.url.origin + page.url.pathname}" />
+	<meta name="twitter:card" content="summary" />
+</svelte:head>
 
 <div class="flex flex-col md:flex-row md:gap-8 flex-1">
 	<section class="flex flex-col w-full md:w-3/4 gap-6">
@@ -138,6 +151,9 @@
 				</ul>
 			</div>
 		</div>
+		{#if data.rsvp}
+			<RsvpCard rsvp="{data.rsvp}" {form} />
+		{/if}
 		<OrganizerList organizers="{data.users}" />
 	</aside>
 </div>

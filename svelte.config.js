@@ -11,7 +11,10 @@ const config = {
 			$types: 'src/app.d.ts'
 		},
 		csrf: {
-			checkOrigin: false
+			// sveltekit's origin check can't exempt a route, and slack posts forms with
+			// no Origin header. the check lives in src/lib/server/request-trust.ts instead,
+			// alongside slack signature verification. '*' is how kit spells "off"
+			trustedOrigins: ['*']
 		}
 	}
 };
