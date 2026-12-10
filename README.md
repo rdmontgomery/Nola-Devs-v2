@@ -82,6 +82,8 @@ Events can take registrations on noladevs.org itself instead of linking out. Tic
 
 The rules live in `src/lib/server/rsvp/service.ts`. Run `npx vitest run src/lib/server` to test them.
 
+To try it without Slack, `npm run rsvp-demo` makes an upcoming RSVP event and prints its page and organizer links. `npm run rsvp-demo -- --clean` removes them. With no `RESEND_API_KEY`, emails print in the dev server's terminal, links included.
+
 ## Development Environment
 
 ### Quick start with Docker
